@@ -1045,11 +1045,13 @@ export function MessageList({
           selectionId: selectedId,
           forceOpenIds: [forceMountRowId, failureHintRowId],
         })
+        const autoOpen = run.running > 0 || (failedOpen && run.failed > 0)
         for (const member of run.members) {
           activityByRow.set(member.id, {
             head: member.id === run.head,
             last: member.id === run.last,
             folded,
+            autoOpen,
             run,
           })
           if (folded && member.id !== run.head) foldedMembers.add(member.id)
@@ -1957,6 +1959,7 @@ export function MessageList({
               activityFolded={activity?.folded === true}
               activityMember={activity !== undefined}
               activityRun={activity?.head === true ? activity.run : undefined}
+              activityAutoOpen={activity?.autoOpen === true}
               activityApprovalPending={approvalPending}
               onToggleRow={onToggleRow}
               onToggleStreamView={onToggleStreamView}
@@ -2075,6 +2078,8 @@ type MemoRowProps = {
   activityMember: boolean
   /** Aggregate, only on the head row; member cards keep their own props. */
   activityRun: ActivityRun | undefined
+  /** Auto-open run: header is not clickable until the live/failure state ends. */
+  activityAutoOpen: boolean
   /** A tool approval is parked: the summary glyph/state follows it. */
   activityApprovalPending: boolean
   onToggleRow: (rowId: number) => void
@@ -2523,7 +2528,7 @@ const MemoRow = React.memo(TranscriptRow)
  * summary line is the block separator, exactly like JobGroupHeader.
  */
 const ActivityRunRow = React.memo(function ActivityRunRow(props: MemoRowProps): React.ReactNode {
-  const { rowId, setRowRef, onToggleRow, activityRun, activityFolded, activityApprovalPending, marginTopOnTurn, isSelected } = props
+  const { rowId, setRowRef, onToggleRow, activityRun, activityFolded, activityAutoOpen, activityApprovalPending, marginTopOnTurn, isSelected } = props
   const setRef = React.useCallback((el: DOMElement | null): void => {
     setRowRef(rowId, el)
   }, [rowId, setRowRef])
@@ -2538,7 +2543,7 @@ const ActivityRunRow = React.memo(function ActivityRunRow(props: MemoRowProps): 
         folded={activityFolded}
         approvalPending={activityApprovalPending}
         selected={isSelected}
-        onToggle={toggle}
+        onToggle={activityAutoOpen ? undefined : toggle}
       />
       {activityFolded ? null : (
         <MemoRow

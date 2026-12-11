@@ -196,6 +196,10 @@ export interface ActivityRunDecoration {
   readonly head: boolean
   readonly last: boolean
   readonly folded: boolean
+  /** Open because a member is live or the latest turn failed. Such a run has
+   *  no manual fold (the next settle/new user turn closes it), so the header
+   *  must not advertise a fold gesture that cannot win. */
+  readonly autoOpen: boolean
   readonly run: ActivityRun
 }
 
