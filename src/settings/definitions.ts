@@ -21,8 +21,8 @@ export const SETTING_DEFINITIONS = {
     label: 'Activity groups',
     descriptions: { zh: '活动分组' },
     group: 'conversation',
-    hint: 'Consecutive reasoning and tool calls in the transcript: Compact folds a run of two or more into one summary line (click the line or press Ctrl+O to expand; failures and a waiting approval stay visible; running runs open automatically, and a fresh failure stays open until the next user message), Cards (default) keeps every card exactly as before. Applies immediately.',
-    hintDescriptions: { zh: '转录里连续的思考与工具调用：紧凑（compact）把两行以上合成一行摘要（点摘要行或 Ctrl+O 展开；失败数与待授权始终可见；运行中的组自动展开，本轮新失败保持展开到下一条用户消息）；卡片（cards，默认）保持每张卡原样。立即生效。' },
+    hint: 'Consecutive reasoning and tool calls in the transcript: Compact folds a run of two or more into one summary line (click the line or press Ctrl+O to expand; failures and a waiting approval stay visible; a fresh failure stays open until the next user message), Cards (default) keeps every card exactly as before. Applies immediately.',
+    hintDescriptions: { zh: '转录里连续的思考与工具调用：紧凑（compact）把两行以上合成一行摘要（点摘要行或 Ctrl+O 展开；失败数与待授权始终可见；本轮新失败保持展开到下一条用户消息）；卡片（cards，默认）保持每张卡原样。立即生效。' },
     kind: 'select',
     options: [
       { value: 'compact', label: 'Compact', descriptions: { zh: '紧凑（合并为摘要行）' } },

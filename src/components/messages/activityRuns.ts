@@ -16,9 +16,9 @@
  * Pure data on purpose: no React, no expansion state, no mutation of the
  * channel rows (the session projection delivers frozen rows; the transcript
  * decorates them in a render-local map). `MessageList` calls this module and
- * the same rules are exercised by scripts/verify-activity-runs.tsx. A live
- * run opens while its tools are running; a failure in the latest turn opens
- * until the next user row, then falls back to the summary + error line.
+ * the same rules are exercised by scripts/verify-activity-runs.tsx. A failure
+ * in the latest turn opens until the next user row, then falls back to the
+ * summary + error line.
  */
 import type { ChatRow } from '../../dsh-adapter/channel.js'
 import type { ActivityGroupMode } from '../../adapter/ports/channel-display.js'
@@ -172,9 +172,6 @@ export function activityRunFolded(run: ActivityRun, options: {
   // Approval v1: the snapshot carries no callId, so open every run that still
   // has a live member — the panel can then point at a card instead of a void.
   if (options.approvalPending === true && run.running > 0) return false
-  // A live tool is the one thing a compact transcript should not hide: the
-  // output is arriving now. It folds on its own once the run settles.
-  if (run.running > 0) return false
   // A fresh failure stays open through the current turn so the full stack is
   // visible; a new user prompt turns it into the folded summary + error line.
   if (options.failedOpen === true && run.failed > 0) return false
@@ -196,9 +193,9 @@ export interface ActivityRunDecoration {
   readonly head: boolean
   readonly last: boolean
   readonly folded: boolean
-  /** Open because a member is live or the latest turn failed. Such a run has
-   *  no manual fold (the next settle/new user turn closes it), so the header
-   *  must not advertise a fold gesture that cannot win. */
+  /** Open because the latest turn failed. Such a run has no manual close
+   *  (the next user turn folds it), so the header must not advertise a fold
+   *  gesture that cannot win. */
   readonly autoOpen: boolean
   readonly run: ActivityRun
 }

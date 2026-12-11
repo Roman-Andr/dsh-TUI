@@ -1045,7 +1045,7 @@ export function MessageList({
           selectionId: selectedId,
           forceOpenIds: [forceMountRowId, failureHintRowId],
         })
-        const autoOpen = run.running > 0 || (failedOpen && run.failed > 0)
+        const autoOpen = failedOpen && run.failed > 0
         for (const member of run.members) {
           activityByRow.set(member.id, {
             head: member.id === run.head,
