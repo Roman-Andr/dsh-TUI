@@ -18,6 +18,7 @@ import { JobCard } from './Chat/JobCard.js'
 import { JobGroupHeader } from './Chat/JobGroupHeader.js'
 import { ActivityRunHeader } from './messages/ActivityRunHeader.js'
 import {
+  activityFailureAtTail,
   activityRunFolded,
   collectActivityRuns,
   isNarrationOnlyAssistant,
@@ -1033,7 +1034,8 @@ export function MessageList({
       }
       for (const run of collectActivityRuns(out, { thinkingFold, thinkingVisible })) {
         const failedOpen = run.failed > 0 && latestUserIndex >= 0 &&
-          (rowIndexById.get(run.head) ?? -1) > latestUserIndex
+          (rowIndexById.get(run.head) ?? -1) > latestUserIndex &&
+          activityFailureAtTail(run)
         const folded = activityRunFolded(run, {
           expanded,
           expandedRows,

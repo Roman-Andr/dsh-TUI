@@ -17,8 +17,8 @@
  * channel rows (the session projection delivers frozen rows; the transcript
  * decorates them in a render-local map). `MessageList` calls this module and
  * the same rules are exercised by scripts/verify-activity-runs.tsx. A failure
- * in the latest turn opens until the next user row, then falls back to the
- * summary + error line.
+ * at the current tail of the latest turn opens until the loop continues or
+ * the next user row arrives, then falls back to the summary + error line.
  */
 import type { ChatRow } from '../../dsh-adapter/channel.js'
 import type { ActivityGroupMode } from '../../adapter/ports/channel-display.js'
@@ -77,6 +77,8 @@ export interface ActivityRun {
   /** Members still live: a running tool or a streaming reasoning block. */
   readonly running: number
   readonly failed: number
+  /** Id of the last failed tool; undefined when the run has no failure. */
+  readonly lastFailureId?: number
   readonly firstError: ActivityRunFailure | undefined
 }
 
@@ -156,8 +158,9 @@ export function activityRunFolded(run: ActivityRun, options: {
   readonly expanded: boolean
   readonly expandedRows: ReadonlySet<number>
   readonly approvalPending?: boolean
-  /** The run failed in the latest turn: show the full cards until the user
-   *  sends the next prompt, then fall back to the summary + error line. */
+  /** The run's last activity step failed in the latest turn: show the full
+   *  cards until the loop continues or the user sends the next prompt, then
+   *  fall back to the summary + error line. */
   readonly failedOpen?: boolean
   /** Arrow-selection target: only a HIDDEN member needs the run to open —
    *  selecting the head already highlights the summary line. */
@@ -193,9 +196,9 @@ export interface ActivityRunDecoration {
   readonly head: boolean
   readonly last: boolean
   readonly folded: boolean
-  /** Open because the latest turn failed. Such a run has no manual close
-   *  (the next user turn folds it), so the header must not advertise a fold
-   *  gesture that cannot win. */
+  /** Open because the latest turn's tail failed. Such a run has no manual
+   *  close (the next tool or user turn folds it), so the header must not
+   *  advertise a fold gesture that cannot win. */
   readonly autoOpen: boolean
   readonly run: ActivityRun
 }
@@ -210,6 +213,7 @@ function buildRun(rows: readonly ChatRow[], start: number, end: number): Activit
   let toolCount = 0
   let running = 0
   let failed = 0
+  let lastFailureId: number | undefined
   let firstError: ActivityRunFailure | undefined
   for (let index = start; index <= end; index++) {
     const row = rows[index]!
@@ -233,6 +237,7 @@ function buildRun(rows: readonly ChatRow[], start: number, end: number): Activit
     const failure = toolFailure(tool)
     if (failure !== undefined) {
       failed += 1
+      lastFailureId = id
       if (firstError === undefined) {
         firstError = {
           name: tool.name,
@@ -274,6 +279,22 @@ function buildRun(rows: readonly ChatRow[], start: number, end: number): Activit
     toolCount,
     running,
     failed,
+    ...(lastFailureId === undefined ? {} : { lastFailureId }),
     firstError,
   }
+}
+
+/** True when the failure is the last real activity step (narration ignored).
+ *  A run that is still at the failure frontier opens; once the loop adds
+ *  another tool, the failure is no longer the current edge and the run must
+ *  fold again — otherwise one early failure keeps the whole rest of the
+ *  turn's cards open. */
+export function activityFailureAtTail(run: ActivityRun): boolean {
+  if (run.lastFailureId === undefined) return false
+  for (let index = run.members.length - 1; index >= 0; index--) {
+    const member = run.members[index]!
+    if (member.kind === 'narration') continue
+    return member.id === run.lastFailureId
+  }
+  return false
 }

@@ -9,8 +9,8 @@
  *   - 聚合：思考次数/时长、工具按名（exec 按名+命令）、running/failed、
  *     第一个失败的 exit/signal/错误首行；
  *   - 折叠决策：默认折、Ctrl+O/expandedRows、approval 强制展开带存活成员的
- *     run，selection/seek/failureHint 指向被隐藏成员时强制展开；当前轮新失败
- *     保持展开，下一条用户消息后收回。
+ *     run，selection/seek/failureHint 指向被隐藏成员时强制展开；当前轮末尾的
+ *     新失败保持展开，继续下一个工具或下一条用户消息后收回。
  *
  * 一层真终端（headless xterm，MessageList 真渲染）：
  *   - compact 折叠成一行摘要，成员卡隐藏；点摘要 / expandedRows / Ctrl+O 展开；
@@ -60,7 +60,7 @@ const { render, AlternateScreen, useInput } = uiMod as unknown as {
   useInput: (handler: (input: string, key: unknown) => void, options?: { isActive?: boolean }) => void
 }
 const { MessageList } = listMod as unknown as { MessageList: React.ComponentType<Record<string, unknown>> }
-const { collectActivityRuns, activityRunFolded, isActivityMember, isActivityBoundary, isNarrationOnlyAssistant } = runsMod
+const { collectActivityRuns, activityRunFolded, activityFailureAtTail, isActivityMember, isActivityBoundary, isNarrationOnlyAssistant } = runsMod
 const { toolDisplayName, toolCategory, toolFailure } = identityMod
 const { normalizeActivityGroups } = displayPrefsMod
 const { settled, sleep, viewportLines, findText } = termTest as unknown as {
@@ -376,7 +376,15 @@ console.log('--- A4: fold decision + force-opens ---')
     toolRow(20, 'read'),
     toolRow(21, 'bash', { card: 'terminal', status: 'error', exitCode: 1 }),
   ], { thinkingFold: 'preview' })[0]!
-  check('A4 当前轮失败自动展开', !activityRunFolded(failed, { expanded: false, expandedRows: new Set(), failedOpen: true }))
+  const continued = collectActivityRuns([
+    toolRow(20, 'read'),
+    toolRow(21, 'bash', { card: 'terminal', status: 'error', exitCode: 1 }),
+    toolRow(22, 'read'),
+  ], { thinkingFold: 'preview' })[0]!
+  check('A4 当前轮末尾失败 → frontier', activityFailureAtTail(failed))
+  check('A4 失败后继续工具 → 不再是 frontier', !activityFailureAtTail(continued))
+  check('A4 当前轮末尾失败自动展开', !activityRunFolded(failed, { expanded: false, expandedRows: new Set(), failedOpen: activityFailureAtTail(failed) }))
+  check('A4 失败后继续工具仍折叠', activityRunFolded(continued, { expanded: false, expandedRows: new Set(), failedOpen: activityFailureAtTail(continued) }))
   check('A4 历史失败保持折叠（错误摘要仍在）', activityRunFolded(failed, { expanded: false, expandedRows: new Set(), failedOpen: false }))
 }
 
@@ -549,6 +557,23 @@ console.log('--- R4b: a fresh failure stays open until the next user turn ---')
       frame.lines().slice(0, 12).join('|'))
     frame.rerender(renderList([...rows, userRow(4, 'next'), textRow(5, 'working on it')]))
     check('R4b 下一条用户消息后失败组折叠、错误行保留',
+      await settled(() => !frame.screen().includes('Bash(npm test)') && frame.screen().includes('✗ 1 failed') && frame.screen().includes('└ Bash npm test · exit 1')),
+      frame.lines().slice(0, 12).join('|'))
+  })
+}
+
+console.log('--- R4c: a failure folds again when the loop continues ---')
+{
+  const base: ChatRow[] = [
+    userRow(1, 'run the tests'),
+    toolRow(2, 'read', { card: 'read', title: 'Read src/2.ts' }),
+    toolRow(3, 'bash', { card: 'terminal', title: 'npm test', status: 'error', exitCode: 1, errorText: 'AssertionError: expected 3' }),
+  ]
+  const continued: ChatRow[] = [...base, toolRow(4, 'read', { card: 'read', title: 'Read src/4.ts' })]
+  await withTerminal(() => renderList(base), async frame => {
+    check('R4c 失败在末尾时展开', await settled(() => frame.screen().includes('Bash(npm test)')), frame.lines().slice(0, 12).join('|'))
+    frame.rerender(renderList(continued))
+    check('R4c 继续下一个工具后折叠、错误行保留',
       await settled(() => !frame.screen().includes('Bash(npm test)') && frame.screen().includes('✗ 1 failed') && frame.screen().includes('└ Bash npm test · exit 1')),
       frame.lines().slice(0, 12).join('|'))
   })
