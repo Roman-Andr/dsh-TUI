@@ -1,5 +1,5 @@
-import type { CacheScope, ToolBackground, ScrollGutterMode, PageMarginSetting, PageMarginMode, PageMarginSpec, StatusBarConfig, JobGroupFoldMode } from './adapter/ports/channel-display.js'
-export type { CacheScope, ToolBackground, ScrollGutterMode, PageMarginSetting, PageMarginMode, PageMarginSpec, StatusBarConfig, JobGroupFoldMode } from './adapter/ports/channel-display.js'
+import type { CacheScope, ToolBackground, ScrollGutterMode, PageMarginSetting, PageMarginMode, PageMarginSpec, StatusBarConfig, JobGroupFoldMode, ActivityGroupMode } from './adapter/ports/channel-display.js'
+export type { CacheScope, ToolBackground, ScrollGutterMode, PageMarginSetting, PageMarginMode, PageMarginSpec, StatusBarConfig, JobGroupFoldMode, ActivityGroupMode } from './adapter/ports/channel-display.js'
 
 /** Where a plugin footer field joins the status row, in the list order the
  *  user's `statusBar.pluginFieldsOrder` groups map onto by index. Kept
@@ -55,6 +55,7 @@ export const DEFAULT_STATUS_BAR: Readonly<StatusBarConfig> = Object.freeze({
 const TOOL_BACKGROUNDS = new Set<ToolBackground>(['none', 'subtle', 'strong'])
 const CACHE_SCOPES = new Set<CacheScope>(['request', 'session', 'both'])
 const JOB_GROUP_FOLDS = new Set<JobGroupFoldMode>(['auto', 'always', 'never'])
+const ACTIVITY_GROUPS = new Set<ActivityGroupMode>(['compact', 'cards'])
 const SCROLL_GUTTERS = new Set<ScrollGutterMode>(['timeline', 'scrollbar', 'hidden'])
 
 /** Every status-bar member but the two non-boolean ones; `normalizeStatusBar` copies
@@ -186,6 +187,14 @@ export function normalizeJobGroupFold(value: unknown): JobGroupFoldMode {
   return typeof value === 'string' && JOB_GROUP_FOLDS.has(value as JobGroupFoldMode)
     ? value as JobGroupFoldMode
     : 'auto'
+}
+
+/** Same normalize contract as toolBackground; `cards` (the legacy view) is
+ *  the default until the compact default ships separately. */
+export function normalizeActivityGroups(value: unknown): ActivityGroupMode {
+  return typeof value === 'string' && ACTIVITY_GROUPS.has(value as ActivityGroupMode)
+    ? value as ActivityGroupMode
+    : 'cards'
 }
 
 /** Same normalize contract as toolBackground; `timeline` is the default. */

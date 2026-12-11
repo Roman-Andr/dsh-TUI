@@ -1382,6 +1382,11 @@ const GROUPS = {
 // 链式连接线、落定整组折叠、点击/悬停/Ctrl+O 展开、失败数留在折叠行、
 // 非相邻不成组、单卡原样，以及 jobGroupFold=auto/always/never 三档行为。
     ["verify-jobs-transcript-group", ['node', '--import', 'tsx/esm', 'scripts/verify-jobs-transcript-group.tsx']],
+// 紧凑活动组（activityGroups=compact）：连续思考/工具行 ≥2 折成一行摘要，
+// 点击/expandedRows/Ctrl+O 展开，失败数与错误首行留在折叠行，待授权强制展开存活
+// run，selection 指向隐藏成员、seek/failureHint 指向任一成员时强制展开；cards 档保持旧
+// 逐卡行为。纯分组 + 真终端 + Chat 传参三层。
+    ["verify-activity-runs", ['node', '--import', 'tsx/esm', 'scripts/verify-activity-runs.tsx']],
 // #185 自愈守卫：React nested-update overflow（Minified error #185）抛出时
 // reconciler 已清零计数器，守卫在 clock.tick / reveal.tick / scrollbox.notify /
 // channel.emit(+emitStream) / selection.notify 等高频 enqueue 热点吸收该类

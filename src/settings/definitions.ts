@@ -17,6 +17,18 @@ import type { ShortcutActionId } from '../utils/keymap.js'
 export type SettingDefinition = Pick<TuiSettingsField, 'label' | 'descriptions' | 'hint' | 'hintDescriptions' | 'kind' | 'group' | 'options'>
 
 export const SETTING_DEFINITIONS = {
+  'activityGroups': {
+    label: 'Activity groups',
+    descriptions: { zh: '活动分组' },
+    group: 'conversation',
+    hint: 'Consecutive reasoning and tool calls in the transcript: Compact folds a run of two or more into one summary line (click the line or press Ctrl+O to expand; failures and a waiting approval stay visible), Cards (default) keeps every card exactly as before. Applies immediately.',
+    hintDescriptions: { zh: '转录里连续的思考与工具调用：紧凑（compact）把两行以上合成一行摘要（点摘要行或 Ctrl+O 展开；失败数与待授权始终可见）；卡片（cards，默认）保持每张卡原样。立即生效。' },
+    kind: 'select',
+    options: [
+      { value: 'compact', label: 'Compact', descriptions: { zh: '紧凑（合并为摘要行）' } },
+      { value: 'cards', label: 'Cards', descriptions: { zh: '卡片（每行单独显示）' } },
+    ],
+  },
   'brand': {
     label: 'Brand look',
     descriptions: { zh: '品牌外观' },

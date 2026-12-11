@@ -16,7 +16,8 @@ import { foldLongLines } from '../../utils/fold-long-lines.js'
 import { truncateMiddle } from '../../utils/truncateMiddle.js'
 import { imagePathMediaType } from '../../utils/pastedImagePath.js'
 import { cleanRenderText } from '../../channel/sanitize.js'
-import { getLang, t, tOr, type I18nKey } from '../../i18n.js'
+import { getLang, t } from '../../i18n.js'
+import { toolCategory, toolDisplayName, toolViewTitle } from './toolIdentity.js'
 import type { ToolBackground } from '../../tuiDisplayPrefs.js'
 import { getNerdFontIcons, subscribeNerdFontIcons } from '../../tuiDisplayPrefs.js'
 import { getTheme, type Theme } from '../../theme.js'
@@ -116,37 +117,6 @@ type Props = {
    *  (`tool.liveOutput`: 8 instead of 5; the whole retained tail when
    *  verbose/expanded). */
   fullscreen?: boolean
-}
-
-/** Tool display names localize through the `tool-name-*` dictionary family
- *  (i18n.ts): DSH emits lowercase tool ids (`bash`), display names resolve
- *  per language — proper nouns (Bash, PowerShell) stay identical in zh.
- *  Unmapped ids (plugins, new upstream tools) fall back to the id with its
- *  first letter uppercased: that is a name, not copy — there is nothing to
- *  translate. Keys appear as literals here, so verify-i18n's dead-key scan
- *  sees them without a DYNAMIC_PREFIXES entry. */
-const TOOL_NAME_KEYS: Record<string, I18nKey> = {
-  bash: 'tool-name-bash',
-  powershell: 'tool-name-powershell',
-  read: 'tool-name-read',
-  glob: 'tool-name-glob',
-  grep: 'tool-name-grep',
-  write: 'tool-name-write',
-  edit: 'tool-name-edit',
-  todo_write: 'tool-name-todo_write',
-  present: 'tool-name-present',
-  subagent: 'tool-name-subagent',
-  web_search: 'tool-name-web_search',
-}
-
-function displayName(name: string, displayKey?: string): string {
-  // A backend that names its tools its own way (Claude `Read`, `Bash`)
-  // supplies the key with the card view; the raw name is the fallback.
-  if (displayKey !== undefined) return tOr(displayKey, name)
-  const key = TOOL_NAME_KEYS[name]
-  if (key !== undefined) return t(key)
-  if (name.length === 0) return name
-  return name[0]!.toUpperCase() + name.slice(1)
 }
 
 function parseJsonArgs(args: string): unknown {
@@ -312,17 +282,13 @@ const plain = (text: string): BodyLine => ({ text, tone: 'plain' })
 /** Tool-name color by category (mist-blue accents): read/search tools keep
  *  the brand blue, file-mutating tools get the warm gold accent, exec /
  *  terminal tools get mist cyan. Exported for the subagent card, which
- *  mirrors the transcript tool-card name styling. */
-const TOOL_NAME_MUTATE = new Set(['edit', 'write', 'multiedit', 'notebookedit'])
-const TOOL_NAME_EXEC = new Set(['bash', 'bashpersistent', 'sh', 'shell', 'terminal', 'pwsh'])
+ *  mirrors the transcript tool-card name styling. Uses the shared
+ *  toolIdentity classification so the compact run summary cannot disagree. */
 export function toolNameColor(raw: string, category?: 'mutate' | 'exec' | 'other'): keyof Theme {
   // A backend-declared colour family wins over the id heuristics below.
-  if (category === 'mutate') return 'toolNameMutate'
-  if (category === 'exec') return 'toolNameExec'
-  if (category === 'other') return 'accent'
-  const n = raw.toLowerCase()
-  if (TOOL_NAME_MUTATE.has(n)) return 'toolNameMutate'
-  if (TOOL_NAME_EXEC.has(n)) return 'toolNameExec'
+  const kind = toolCategory(raw, category)
+  if (kind === 'mutate') return 'toolNameMutate'
+  if (kind === 'exec') return 'toolNameExec'
   return 'accent'
 }
 
@@ -674,11 +640,6 @@ function presentedFileLines(
     if (detail !== '') lines.push({ text: `${' '.repeat(PRESENT_LEAD_WIDTH)}${detail}`, tone: 'dim' })
   }
   return lines
-}
-
-/** Presenter-supplied title; the `files` card owns its localized count title. */
-function viewTitle(view: ToolCallView | ToolResultView | undefined): string | undefined {
-  return view === undefined || view.card === 'files' ? undefined : view.title
 }
 
 /** Per-card body lines; unknown/absent shapes yield [] so the caller falls
@@ -1074,7 +1035,7 @@ export function AssistantToolUseMessage({
   const presentSurface = view?.card === 'files' && !isMinimalUiMode()
     ? presentCardSurface(toolBackground, theme)
     : undefined
-  const name = displayName(tool.name, view?.displayKey ?? tool.callView?.displayKey)
+  const name = toolDisplayName(tool.name, view?.displayKey ?? tool.callView?.displayKey)
   const minWidth = stringWidth(name) + 2
   const filePath = filePathFromTool(tool, view)
   const nerdFontIcons = React.useSyncExternalStore(subscribeNerdFontIcons, getNerdFontIcons)
@@ -1087,10 +1048,10 @@ export function AssistantToolUseMessage({
   // its header outright: `SendMessage → <target>` (+ the resume mark), the
   // raw args parens stay out of the header.
   const headerTitle = sendMessage !== undefined
-    ? `${displayName(tool.name)} → ${sendMessage.target}${sendMessage.resuming ? ` · ${t('send-message-card-resuming')}` : ''}`
+    ? `${toolDisplayName(tool.name)} → ${sendMessage.target}${sendMessage.resuming ? ` · ${t('send-message-card-resuming')}` : ''}`
     : view?.card === 'files'
       ? `${name}(${t('tool-present-files', { count: view.files.length })}${presentedSize === undefined ? '' : ` · ${presentSizeText(presentedSize)}`})`
-      : viewTitle(tool.resultView) ?? viewTitle(tool.callView)
+      : toolViewTitle(tool.resultView) ?? toolViewTitle(tool.callView)
   const headerIsTerminal = view?.card === 'terminal'
   // Fold the terminal header: multi-line command script (setting-gated) plus
   // the always-on long-line clip, both off once the card is verbose/expanded

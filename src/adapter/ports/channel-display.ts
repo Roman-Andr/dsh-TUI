@@ -40,6 +40,14 @@ export type PageMarginSetting = PageMarginMode | PageMarginSpec
 export type JobGroupFoldMode = 'auto' | 'always' | 'never'
 
 /**
+ * Consecutive reasoning/tool rows in the transcript (settings
+ * `dsh-tui.activityGroups`): `compact` folds a run of ≥2 rows into one
+ * summary line (plus one error line when it failed), `cards` keeps every
+ * card exactly as before. Default is `cards` — opt-in for now.
+ */
+export type ActivityGroupMode = 'compact' | 'cards'
+
+/**
  * Root page inset (settings `dsh-tui.pageMargin`): some terminals carry
  * their own viewport padding (Windows Terminal's 8px default, GUI
  * emulators), others — bare WSL, tmux, SSH — have none, so the UI text

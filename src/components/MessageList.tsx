@@ -16,6 +16,15 @@ import { liveOutputMaxLines, liveOutputRows } from './messages/liveOutputLines.j
 import { SubagentMessage } from './Chat/SubagentMessage.js'
 import { JobCard } from './Chat/JobCard.js'
 import { JobGroupHeader } from './Chat/JobGroupHeader.js'
+import { ActivityRunHeader } from './messages/ActivityRunHeader.js'
+import {
+  activityRunFolded,
+  collectActivityRuns,
+  isNarrationOnlyAssistant,
+  type ActivityGroupMode,
+  type ActivityRun,
+  type ActivityRunDecoration,
+} from './messages/activityRuns.js'
 import { isMinimalUiMode } from '../minimalUiMode.js'
 import { noteFrameCause, noteListGeometry } from '../ink/geometry-trace.js'
 import { getTerminalFlushTick } from '../ink/flush-tick.js'
@@ -85,6 +94,9 @@ const DEFAULT_HEADER_LINES = 14
  *  toggle callback's deps never churn. */
 const NO_STREAM_VIEW_TOGGLED: ReadonlySet<number> = new Set()
 const NOOP_TOGGLE_STREAM_VIEW = (_rowId: number): void => {}
+/** The activity-run wrapper owns the measured element; its inner card must
+ *  not register a second ref for the same row. */
+const NOOP_SET_ROW_REF = (_rowId: number, _el: DOMElement | null): void => {}
 
 // --- smooth-streaming display text -----------------------------------------
 // Render-phase reads of the shared reveal cursors (see smoothReveal.ts for
@@ -257,6 +269,30 @@ function jobStatusCode(status: string): number {
   }
 }
 
+/** Content hash for the compact-run fingerprint: the summary PAINTS tool
+ *  titles/commands and the error preview, so a same-length edit must still
+ *  rebuild the cached runs (a length proxy would keep a stale line). Only the
+ *  cells the line can show are hashed, so a long error stack stays cheap. */
+function activityTextHash(text: string, limit = 240): number {
+  const end = Math.min(text.length, limit)
+  let hash = 0
+  for (let i = 0; i < end; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0
+  return hash
+}
+
+/** Compact-run fingerprint inputs a tool view contributes: the card shape,
+ *  its title/category, and the terminal verdict. */
+function toolViewFingerprint(view: ToolCallView | ToolResultView | undefined): number {
+  if (view === undefined) return 0
+  let sig = activityTextHash(view.card) + activityTextHash(view.category ?? '')
+  if ('title' in view && view.title !== undefined) sig = (sig * 33 + activityTextHash(view.title)) | 0
+  if (view.card === 'terminal') {
+    if ('exitCode' in view) sig += view.exitCode ?? 0
+    if ('signal' in view) sig = (sig * 33 + activityTextHash(view.signal ?? '')) | 0
+  }
+  return sig
+}
+
 function signatureParts(
   row: ChatRow,
   columns: number,
@@ -273,6 +309,7 @@ function signatureParts(
   displayTextLen: number,
   sessionCwd: string | undefined,
   fullscreen: boolean,
+  activity: ActivityRunDecoration | undefined,
 ): Array<string | number | boolean> {
   signatureScratch.length = 0
   // Universal height inputs: width reflows every row; kind switches height
@@ -407,6 +444,32 @@ function signatureParts(
       signatureScratch.push(expanded, expandedRows.has(row.id))
       break
   }
+  // Compact activity runs: the head row swaps its card for a summary line
+  // (folded) or grows one above it (open); the error line and the segment
+  // cap follow the aggregate. Members that merely lose their block margin
+  // change the measured block too, so membership itself is a height input.
+  if (activity !== undefined) {
+    signatureScratch.push(
+      true,
+      activity.head,
+      activity.last,
+      activity.folded,
+      activity.run.count,
+      activity.run.reasoningCount,
+      activity.run.reasoningMs,
+      activity.run.toolCount,
+      activity.run.toolGroups.length,
+      activity.run.running,
+      activity.run.failed,
+      activity.run.firstError?.name ?? '',
+      activity.run.firstError?.title ?? '',
+      activity.run.firstError?.exitCode ?? -1,
+      activity.run.firstError?.signal ?? '',
+      activity.run.firstError?.errorPreview?.length ?? 0,
+    )
+  } else {
+    signatureScratch.push(false)
+  }
   return signatureScratch
 }
 
@@ -422,6 +485,8 @@ export function MessageList({
   diffLayout = 'auto',
   thinkingFold = 'preview',
   jobGroupFold = 'auto',
+  activityGroups = 'cards',
+  approvalPending = false,
   toolBackground = 'none',
   foldTerminalCommand = false,
   turnUsageRow = false,
@@ -470,6 +535,13 @@ export function MessageList({
    *  summary header, `always` folds any run of ≥2, `never` leaves runs open
    *  (a header click still folds one by hand). */
   jobGroupFold?: JobGroupFoldMode
+  /** Grouping of consecutive reasoning/tool rows (settings
+   *  `dsh-tui.activityGroups`): `compact` folds a run of ≥2 into one summary
+   *  line, `cards` (the default at this layer) keeps every card. */
+  activityGroups?: ActivityGroupMode
+  /** A tool approval is parked: every run with a live member opens so the
+   *  panel never points at hidden output (v1 has no call id to match). */
+  approvalPending?: boolean
   /** Tool-card background treatment from the live channel settings. */
   toolBackground?: ToolBackground
   /** Terminal-card header folding from the live channel settings. */
@@ -601,6 +673,12 @@ export function MessageList({
     /** Job-status/toggle fingerprint (see below): job cards settle IN PLACE,
      *  and a settling run changes how — and whether — its members render. */
     jobsSig: number
+    /** Compact activity-run fingerprint (see below): tool/reasoning rows
+     *  settle in place, and expansion/force-open change run membership. */
+    activitySig: number
+    /** Render-local active-run decorations keyed by row id. Rebuilt only on a
+     *  full pass; the fast path keeps the map (never written on rows). */
+    activityByRow: ReadonlyMap<number, ActivityRunDecoration>
     /** Turn-usage row toggle: flipping it adds/removes turn-summary rows
      *  from the visible window without touching the row array. */
     turnRowOn: boolean
@@ -624,9 +702,20 @@ export function MessageList({
   //      re-assigned by the projection) and expand toggles live in a Set.
   //   3. Folded-row presence for the load-earlier divider (skipped when
   //      `olderHistory === true`, eliminating a separate `rows.some` pass).
+  //   4. Activity-run fingerprint (compact mode): expansion, approval, the
+  //      seek/failure force-opens, and each member's status/duration/title
+  //      decide which rows a SUMMARY shows — membership can change without
+  //      the row array moving.
   let streamBitsSame = visibleCache !== null && visibleCache.streamBits.length === rows.length
   const cachedStreamBits = streamBitsSame ? visibleCache!.streamBits : null
   let jobsSig = (expanded ? 1 : 0) * 7 + (jobGroupFold === 'always' ? 1 : jobGroupFold === 'never' ? 2 : 3)
+  const compactActivity = activityGroups === 'compact'
+  let activitySig = (compactActivity ? 1 : 3) * 7 +
+    (expanded ? 1 : 0) * 11 + (thinkingFold === 'full' ? 1 : 0) * 13 +
+    (approvalPending ? 1 : 0) * 17
+  if (compactActivity) {
+    activitySig = (activitySig + (selectedId ?? -1) * 19 + (forceMountRowId ?? -1) * 23 + (failureHintRowId ?? -1) * 29) | 0
+  }
   let hasOlderOrFolded = olderHistory === true
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!
@@ -635,6 +724,29 @@ export function MessageList({
     }
     if (row.kind === 'job' && row.job !== undefined) {
       jobsSig = (jobsSig * 33 + row.id + jobStatusCode(row.job.status) + (expandedRows.has(row.id) ? 7 : 0)) | 0
+    }
+    if (compactActivity && (row.kind === 'tool' || row.kind === 'reasoning')) {
+      const tool = row.tool
+      const view = tool === undefined ? undefined : tool.resultView ?? tool.callView
+      activitySig = (activitySig * 33 + row.id +
+        (row.folded === true ? 1 : 0) +
+        (row.streaming === true ? 2 : 0) +
+        (row.images?.length ?? 0) * 16 +
+        (row.durationMs ?? 0) +
+        (row.thinkingOpen === true ? 4 : 0) +
+        (expandedRows.has(row.id) ? 8 : 0) +
+        (tool === undefined ? 0 : (tool.status === 'running' ? 1 : tool.status === 'error' ? 2 : 3) +
+          activityTextHash(tool.name) + (tool.durationMs ?? 0) +
+          activityTextHash(tool.errorText ?? '')) +
+        toolViewFingerprint(view)) | 0
+    }
+    if (compactActivity && row.kind === 'assistant') {
+      const text = row.text ?? ''
+      if (text.trimStart().startsWith('⏵') && (row.streaming === true || isNarrationOnlyAssistant(row))) {
+        activitySig = (activitySig * 33 + row.id + activityTextHash(text) +
+          (row.streaming === true ? 2 : 0) +
+          (expandedRows.has(row.id) ? 8 : 0)) | 0
+      }
     }
     if (!hasOlderOrFolded && row.folded) {
       hasOlderOrFolded = true
@@ -648,6 +760,7 @@ export function MessageList({
     visibleCache.showAll === showAllEffective &&
     visibleCache.thinkingVisible === thinkingVisible &&
     visibleCache.jobsSig === jobsSig &&
+    visibleCache.activitySig === activitySig &&
     visibleCache.turnRowOn === turnUsageRow &&
     streamBitsSame
   let needsFullRebuild = !headerMatches
@@ -897,6 +1010,38 @@ export function MessageList({
       }
       i = end
     }
+    // --- compact activity runs --------------------------------------------
+    // A stretch of ≥2 reasoning/tool rows between hard breaks reads as ONE
+    // summary line (ActivityRunHeader); the existing cards render under it
+    // once opened. The decoration is render-local (a Map keyed by row id):
+    // the session projection delivers FROZEN rows and channel.rows stays the
+    // single source of truth, so nothing is written onto the rows. Runs are
+    // detected in the VISIBLE list, so a run whose head fell behind the
+    // RENDERED_ROW_CAP fold window counts from its first visible member.
+    const activityByRow = new Map<number, ActivityRunDecoration>()
+    if (compactActivity) {
+      for (const run of collectActivityRuns(out, { thinkingFold, thinkingVisible })) {
+        const folded = activityRunFolded(run, {
+          expanded,
+          expandedRows,
+          approvalPending,
+          // Safety: selection must not land on a hidden member; a seek or
+          // failure footnote may target the head card itself, so those open
+          // the run even when they hit the head.
+          selectionId: selectedId,
+          forceOpenIds: [forceMountRowId, failureHintRowId],
+        })
+        for (const member of run.members) {
+          activityByRow.set(member.id, {
+            head: member.id === run.head,
+            last: member.id === run.last,
+            folded,
+            run,
+          })
+          if (folded && member.id !== run.head) foldedMembers.add(member.id)
+        }
+      }
+    }
     const visibleOut = foldedMembers.size === 0 ? out : out.filter(row => !foldedMembers.has(row.id))
     // Every rendered block gets a 1-row top margin except the first. Pre-pass
     // over the FULL list so a windowed row keeps the exact spacing it would
@@ -906,7 +1051,9 @@ export function MessageList({
     {
       let prev: ChatRow['kind'] | undefined
       for (const row of visibleOut) {
-        const member = row.jobGroup !== undefined && !row.jobGroup.head
+        const activity = activityByRow.get(row.id)
+        const member = (row.jobGroup !== undefined && !row.jobGroup.head) ||
+          (activity !== undefined && !activity.head)
         margins.set(row.id, prev !== undefined && !member)
         prev = row.kind
       }
@@ -933,6 +1080,8 @@ export function MessageList({
       margins,
       streamBits,
       jobsSig,
+      activitySig,
+      activityByRow,
       turnRowOn: turnUsageRow,
       sliceStart,
       firstId: rows.length > 0 ? rows[sliceStart]!.id : undefined,
@@ -944,6 +1093,7 @@ export function MessageList({
   }
   const visibleRows = visibleRowsCacheRef.current!.out
   const margins = visibleRowsCacheRef.current!.margins
+  const activityByRow = visibleRowsCacheRef.current!.activityByRow
   // Selection keeps its highlight; expanding a row adds no band of its own.
   // A tool card supplies the configured tool-card surface (and its diff line
   // tints) from the inside; the band itself stays limited to selection.
@@ -1083,6 +1233,7 @@ export function MessageList({
     revealDisplayLen(row, smoothStreaming, revealScope),
     sessionCwd,
     fullscreen,
+    activityByRow.get(row.id),
   )
   let growingStreamNeedsMeasure = false
   for (const row of visibleRows) {
@@ -1708,6 +1859,7 @@ export function MessageList({
           const subagent = row.kind === 'subagent' ? row.subagent : undefined
           const job = row.kind === 'job' ? row.job : undefined
           const jobGroup = row.kind === 'job' ? row.jobGroup : undefined
+          const activity = activityByRow.get(row.id)
           const revealVersion = smoothStreaming && row.kind === 'tool' && row.fresh === true &&
             row.tool?.status === 'running' && row.tool.resultView === undefined
             ? getRevealVersion()
@@ -1730,8 +1882,12 @@ export function MessageList({
           } else if (row.kind === 'reasoning' && smoothStreaming) {
             displayText = revealTextOf(scopeRevealKey(revealScope, transcriptRowIdentity(row)), row.text, { enabled: true, active: displayStreaming })
           }
+          // A run head renders its summary line above the same card props;
+          // the wrapper owns the measured element (the card's own ref is
+          // suppressed), so the extra line enters scroll geometry correctly.
+          const Row = activity?.head === true ? ActivityRunRow : MemoRow
           return (
-            <MemoRow
+            <Row
               key={row.id}
               rowId={row.id}
               kind={row.kind}
@@ -1784,6 +1940,10 @@ export function MessageList({
               subagent={subagent}
               job={job}
               jobGroup={jobGroup}
+              activityFolded={activity?.folded === true}
+              activityMember={activity !== undefined}
+              activityRun={activity?.head === true ? activity.run : undefined}
+              activityApprovalPending={approvalPending}
               onToggleRow={onToggleRow}
               onToggleStreamView={onToggleStreamView}
               streamViewToggled={streamViewToggledRows.has(row.id)}
@@ -1895,6 +2055,14 @@ type MemoRowProps = {
   job: JobRow | undefined
   /** Group decoration for a run of consecutive job cards (see JobGroupRow). */
   jobGroup: JobGroupRow | undefined
+  /** The head's run is folded: only the summary row renders. */
+  activityFolded: boolean
+  /** The row belongs to a visible activity run (members sit flush). */
+  activityMember: boolean
+  /** Aggregate, only on the head row; member cards keep their own props. */
+  activityRun: ActivityRun | undefined
+  /** A tool approval is parked: the summary glyph/state follows it. */
+  activityApprovalPending: boolean
   onToggleRow: (rowId: number) => void
   /** 流式 reasoning 行在三行预览/全文间切换；落定行用 onToggleRow。 */
   onToggleStreamView: (rowId: number) => void
@@ -1981,6 +2149,7 @@ function TranscriptRow({
   subagent,
   job,
   jobGroup,
+  activityMember,
   onToggleRow,
   onToggleStreamView,
   streamViewToggled,
@@ -2144,7 +2313,7 @@ function TranscriptRow({
           <ThinkingLeafRow
             thinking={text}
             textFull={textFull}
-            marginTopOnTurn={marginTopOnTurn}
+            marginTopOnTurn={activityMember ? false : marginTopOnTurn}
             streaming={streaming}
             preview={streamPreview}
             // Settled rows keep the fold-on-settle default and expand via
@@ -2190,7 +2359,7 @@ function TranscriptRow({
         <Box flexDirection="column" ref={ref}>
           <ToolLeafRow
             tool={tool}
-            marginTopOnTurn={marginTopOnTurn}
+            marginTopOnTurn={activityMember ? false : marginTopOnTurn}
             verbose={isExpanded || expanded}
             isSelected={isSelected}
             isExpanded={isExpanded}
@@ -2332,6 +2501,42 @@ function compactPreview(text: string, limit = 60): string {
 }
 
 const MemoRow = React.memo(TranscriptRow)
+
+/**
+ * Head of a compact activity run: the summary line, plus the head's own card
+ * when the run is open. The wrapper is the row's measured element (the card
+ * inside runs with `setRowRef` suppressed and no margin of its own) — the
+ * summary line is the block separator, exactly like JobGroupHeader.
+ */
+const ActivityRunRow = React.memo(function ActivityRunRow(props: MemoRowProps): React.ReactNode {
+  const { rowId, setRowRef, onToggleRow, activityRun, activityFolded, activityApprovalPending, marginTopOnTurn, isSelected } = props
+  const setRef = React.useCallback((el: DOMElement | null): void => {
+    setRowRef(rowId, el)
+  }, [rowId, setRowRef])
+  const toggle = React.useCallback((): void => {
+    onToggleRow(rowId)
+  }, [onToggleRow, rowId])
+  if (activityRun === undefined) return null
+  return (
+    <Box flexDirection="column" marginTop={marginTopOnTurn ? 1 : 0} ref={setRef}>
+      <ActivityRunHeader
+        run={activityRun}
+        folded={activityFolded}
+        approvalPending={activityApprovalPending}
+        selected={isSelected}
+        onToggle={toggle}
+      />
+      {activityFolded ? null : (
+        <MemoRow
+          {...props}
+          activityFolded={false}
+          marginTopOnTurn={false}
+          setRowRef={NOOP_SET_ROW_REF}
+        />
+      )}
+    </Box>
+  )
+})
 
 /**
  * The header block pinned above the transcript: the DeepSeek pixel whale

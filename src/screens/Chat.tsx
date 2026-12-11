@@ -7629,6 +7629,8 @@ export function Chat({
           diffLayout={channel.diffLayout}
           thinkingFold={channel.thinkingFold}
           jobGroupFold={channel.jobGroupFold}
+          activityGroups={channel.activityGroups ?? 'cards'}
+          approvalPending={approvalSnapshot !== null}
           toolBackground={channel.toolBackground}
           foldTerminalCommand={channel.foldTerminalCommand}
           turnUsageRow={channel.turnUsageRow}

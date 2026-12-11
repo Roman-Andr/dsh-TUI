@@ -150,6 +150,11 @@ export interface Config {
    *  immediately; `never` never folds on its own (a click on the group
    *  header still folds one run). Editable live from `/settings`. */
   jobGroupFold?: 'auto' | 'always' | 'never'
+  /** Grouping of consecutive reasoning/tool rows: `compact` folds a run of
+   *  ≥2 into one summary line (failures keep their loud chip and a second
+   *  error line), `cards` (default) keeps every card exactly as before.
+   *  Editable live from `/settings`. */
+  activityGroups?: 'compact' | 'cards'
   /** Tool-card background strength; defaults to no added background. */
   toolBackground?: ToolBackground
   /** What the fullscreen transcript's right gutter shows (settings
@@ -366,6 +371,7 @@ export const Config: Schema<Config, RuntimeConfig<Config>> = editableConfig<Conf
   diffLayout: Schema.union(['auto', 'split', 'unified']).default('auto'),
   thinkingFold: Schema.union(['preview', 'full']).default('preview'),
   jobGroupFold: Schema.union(['auto', 'always', 'never']).default('auto'),
+  activityGroups: Schema.union(['compact', 'cards']).default('cards'),
   toolBackground: Schema.union(['none', 'subtle', 'strong']).default('none'),
   scrollGutter: Schema.union(['timeline', 'scrollbar', 'hidden']).default('timeline'),
   // Preset names AND custom `NxM` specs must survive validation (a custom

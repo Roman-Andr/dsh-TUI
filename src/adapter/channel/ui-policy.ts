@@ -7,7 +7,7 @@ import type { HostEffectClass } from '../ports/owner.js'
 
 type MethodKeys<T> = { [K in keyof T]: T[K] extends (...args: never[]) => unknown ? K : never }[keyof T]
 export type ChannelPreferences = Pick<ChannelUi,
-  | 'setDiffLayout' | 'setThinkingFold' | 'setJobGroupFold' | 'setToolBackground' | 'setScrollGutter'
+  | 'setDiffLayout' | 'setThinkingFold' | 'setJobGroupFold' | 'setActivityGroups' | 'setToolBackground' | 'setScrollGutter'
   | 'setPageMargin' | 'setFoldTerminalCommand' | 'setPromptSessionLabel'
   | 'setExpandEditor' | 'setSmoothStreaming' | 'setStatusBar' | 'setWhale' | 'setWhaleIdle' | 'setWhaleGirl' | 'setMinimalUi' | 'setMinimal' | 'setSplashFont' | 'setBrand'
 >
@@ -15,6 +15,7 @@ export const CHANNEL_UI_EFFECTS = Object.freeze({
   'setDiffLayout': 'mutate',
   'setThinkingFold': 'mutate',
   'setJobGroupFold': 'mutate',
+  'setActivityGroups': 'mutate',
   'setToolBackground': 'mutate',
   'setScrollGutter': 'mutate',
   'setPageMargin': 'mutate',
@@ -213,6 +214,7 @@ export const CHANNEL_UI_PROPERTIES = [
   'diffLayout',
   'thinkingFold',
   'jobGroupFold',
+  'activityGroups',
   'toolBackground',
   'scrollGutter',
   'pageMargin',

@@ -2247,6 +2247,22 @@ const dict = {
   'jobs-group-elapsed': { zh: '合计 {{duration}}', en: '{{duration}} total' },
   'jobs-group-hint-expand': { zh: '点击展开', en: 'click to expand' },
   'jobs-group-hint-fold': { zh: '点击折叠', en: 'click to fold' },
+  // 连续工具/思考行成组（ActivityRunHeader，settings `dsh-tui.activityGroups`）：
+  // 一条连续的 reasoning/tool 行（≥2）合成一行摘要；失败的摘要行保留失败数，
+  // 错误摘要另起一行（activity-run 的错误行由 tool-tip-exit 等既有键拼成）。
+  'activity-run-thinking': {
+    zh: { one: '{{label}}', other: '{{label}} ×{{count}}' },
+    en: { one: '{{label}}', other: '{{label}} ×{{count}}' },
+  },
+  'activity-run-thinking-duration': {
+    zh: { one: '{{label}} {{duration}}', other: '{{label}} ×{{count}} · {{duration}}' },
+    en: { one: '{{label}} {{duration}}', other: '{{label}} ×{{count}} · {{duration}}' },
+  },
+  'activity-run-tool': {
+    zh: { one: '{{text}}', other: '{{text}} ×{{count}}' },
+    en: { one: '{{text}}', other: '{{text}} ×{{count}}' },
+  },
+  'activity-run-approval': { zh: '等待授权', en: 'waiting for approval' },
 
   // ── components/questions/PlanReviewPanel.tsx ────────────────────────
   'plan-review-fallback-header': { zh: '计划评审', en: 'Plan review' },
