@@ -16,7 +16,9 @@
  * Pure data on purpose: no React, no expansion state, no mutation of the
  * channel rows (the session projection delivers frozen rows; the transcript
  * decorates them in a render-local map). `MessageList` calls this module and
- * the same rules are exercised by scripts/verify-activity-runs.tsx.
+ * the same rules are exercised by scripts/verify-activity-runs.tsx. A live
+ * run opens while its tools are running; a failure in the latest turn opens
+ * until the next user row, then falls back to the summary + error line.
  */
 import type { ChatRow } from '../../dsh-adapter/channel.js'
 import type { ActivityGroupMode } from '../../adapter/ports/channel-display.js'
@@ -154,6 +156,9 @@ export function activityRunFolded(run: ActivityRun, options: {
   readonly expanded: boolean
   readonly expandedRows: ReadonlySet<number>
   readonly approvalPending?: boolean
+  /** The run failed in the latest turn: show the full cards until the user
+   *  sends the next prompt, then fall back to the summary + error line. */
+  readonly failedOpen?: boolean
   /** Arrow-selection target: only a HIDDEN member needs the run to open —
    *  selecting the head already highlights the summary line. */
   readonly selectionId?: number | null
@@ -167,6 +172,12 @@ export function activityRunFolded(run: ActivityRun, options: {
   // Approval v1: the snapshot carries no callId, so open every run that still
   // has a live member — the panel can then point at a card instead of a void.
   if (options.approvalPending === true && run.running > 0) return false
+  // A live tool is the one thing a compact transcript should not hide: the
+  // output is arriving now. It folds on its own once the run settles.
+  if (run.running > 0) return false
+  // A fresh failure stays open through the current turn so the full stack is
+  // visible; a new user prompt turns it into the folded summary + error line.
+  if (options.failedOpen === true && run.failed > 0) return false
   if (options.selectionId !== undefined && options.selectionId !== null &&
       options.selectionId !== run.head &&
       run.members.some(member => member.id === options.selectionId)) return false

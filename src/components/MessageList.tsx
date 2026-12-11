@@ -1020,11 +1020,25 @@ export function MessageList({
     // RENDERED_ROW_CAP fold window counts from its first visible member.
     const activityByRow = new Map<number, ActivityRunDecoration>()
     if (compactActivity) {
+      // A failed run stays open while it belongs to the latest turn; the
+      // next user row makes it historical and the summary + error line win.
+      // Runs cannot cross a user row (a hard boundary), so the head index is
+      // enough to tell the two cases apart.
+      let latestUserIndex = -1
+      const rowIndexById = new Map<number, number>()
+      for (let index = 0; index < out.length; index++) {
+        const row = out[index]!
+        rowIndexById.set(row.id, index)
+        if (isTurnRow(row)) latestUserIndex = index
+      }
       for (const run of collectActivityRuns(out, { thinkingFold, thinkingVisible })) {
+        const failedOpen = run.failed > 0 && latestUserIndex >= 0 &&
+          (rowIndexById.get(run.head) ?? -1) > latestUserIndex
         const folded = activityRunFolded(run, {
           expanded,
           expandedRows,
           approvalPending,
+          failedOpen,
           // Safety: selection must not land on a hidden member; a seek or
           // failure footnote may target the head card itself, so those open
           // the run even when they hit the head.

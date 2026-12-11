@@ -9,7 +9,8 @@
  *   - 聚合：思考次数/时长、工具按名（exec 按名+命令）、running/failed、
  *     第一个失败的 exit/signal/错误首行；
  *   - 折叠决策：默认折、Ctrl+O/expandedRows、approval 强制展开带存活成员的
- *     run，selection/seek/failureHint 指向被隐藏成员时强制展开。
+ *     run，selection/seek/failureHint 指向被隐藏成员时强制展开；运行中的组
+ *     自动展开，落定收回；当前轮新失败保持展开，下一条用户消息后收回。
  *
  * 一层真终端（headless xterm，MessageList 真渲染）：
  *   - compact 折叠成一行摘要，成员卡隐藏；点摘要 / expandedRows / Ctrl+O 展开；
@@ -368,8 +369,15 @@ console.log('--- A4: fold decision + force-opens ---')
   check('A4 selection 指向组头 → 不展开（摘要已高亮）', activityRunFolded(run, { expanded: false, expandedRows: new Set(), selectionId: 1 }))
   check('A4 seek/failureHint 指向组头 → 展开（组头卡同样被摘要替换）', !activityRunFolded(run, { expanded: false, expandedRows: new Set(), forceOpenIds: [1] }))
   const live = collectActivityRuns([toolRow(1, 'bash', { status: 'running' }), toolRow(2, 'read')], { thinkingFold: 'preview' })[0]!
+  check('A4 运行中的 run 自动展开', !activityRunFolded(live, { expanded: false, expandedRows: new Set() }))
   check('A4 approval + 存活成员 → 强制展开', !activityRunFolded(live, { expanded: false, expandedRows: new Set(), approvalPending: true }))
   check('A4 approval 但全落定 → 不强制展开', activityRunFolded(collectActivityRuns(readRun(1), { thinkingFold: 'preview' })[0]!, { expanded: false, expandedRows: new Set(), approvalPending: true }))
+  const failed = collectActivityRuns([
+    toolRow(20, 'read'),
+    toolRow(21, 'bash', { card: 'terminal', status: 'error', exitCode: 1 }),
+  ], { thinkingFold: 'preview' })[0]!
+  check('A4 当前轮失败自动展开', !activityRunFolded(failed, { expanded: false, expandedRows: new Set(), failedOpen: true }))
+  check('A4 历史失败保持折叠（错误摘要仍在）', activityRunFolded(failed, { expanded: false, expandedRows: new Set(), failedOpen: false }))
 }
 
 console.log('--- A5: tool identity shared with the card ---')
@@ -513,16 +521,57 @@ console.log('--- R4: a waiting approval force-opens live runs ---')
     toolRow(6, 'read', { card: 'read', title: 'Read src/6.ts' }),
   ]
   await withTerminal(() => renderList(rows), async frame => {
-    check('R4 无 approval 时两组都折叠',
-      await settled(() => frame.screen().includes('Read ×2') && !frame.screen().includes('Bash(rm -rf dist)')),
+    check('R4 落定组折叠、运行组自动展开',
+      await settled(() => frame.screen().includes('Read ×2') && frame.screen().includes('Bash(rm -rf dist)')),
       frame.lines().slice(0, 10).join('|'))
     check('R4 运行中的组摘要仍报命令', frame.screen().includes('Bash rm -rf dist'))
+    check('R4 落定组成员仍被摘要隐藏', !frame.screen().includes('src/2.ts'))
   })
   await withTerminal(() => renderList(rows, { approvalPending: true }), async frame => {
     check('R4 approval 待决 → 带存活成员的 run 展开', await settled(() => frame.screen().includes('Bash(rm -rf dist)')), frame.lines().slice(0, 10).join('|'))
     check('R4 摘要标出等待授权', frame.screen().includes('waiting for approval'))
     check('R4 摘要字形为 ⏸', frame.lines().some(line => line.includes('⏸')))
     check('R4 其他已落定 run 不受影响', !frame.screen().includes('src/2.ts'))
+  })
+}
+
+console.log('--- R4a: a live run folds again when its tools settle ---')
+{
+  const liveRows: ChatRow[] = [
+    userRow(1, 'go'),
+    toolRow(2, 'bash', { card: 'terminal', title: 'rm -rf dist', status: 'running' }),
+    toolRow(3, 'read', { card: 'read', title: 'Read src/3.ts' }),
+  ]
+  const settledRows: ChatRow[] = [
+    userRow(1, 'go'),
+    toolRow(2, 'bash', { card: 'terminal', title: 'rm -rf dist', status: 'ok' }),
+    toolRow(3, 'read', { card: 'read', title: 'Read src/3.ts' }),
+  ]
+  await withTerminal(() => renderList(liveRows), async frame => {
+    check('R4a 运行中自动展开工具卡', await settled(() => frame.screen().includes('Bash(rm -rf dist)')), frame.lines().slice(0, 10).join('|'))
+    frame.rerender(renderList(settledRows))
+    check('R4a 落定后自动收回摘要',
+      await settled(() => !frame.screen().includes('Bash(rm -rf dist)') && frame.screen().includes('Bash rm -rf dist')),
+      frame.lines().slice(0, 10).join('|'))
+  })
+}
+
+console.log('--- R4b: a fresh failure stays open until the next user turn ---')
+{
+  const rows: ChatRow[] = [
+    userRow(1, 'run the tests'),
+    toolRow(2, 'read', { card: 'read', title: 'Read src/2.ts' }),
+    toolRow(3, 'bash', { card: 'terminal', title: 'npm test', status: 'error', exitCode: 1, errorText: 'AssertionError: expected 3\nsecond line' }),
+  ]
+  await withTerminal(() => renderList(rows), async frame => {
+    check('R4b 当前轮失败组自动展开', await settled(() => frame.screen().includes('Bash(npm test)')), frame.lines().slice(0, 12).join('|'))
+    check('R4b 摘要失败数与错误行仍在',
+      frame.screen().includes('✗ 1 failed') && frame.screen().includes('└ Bash npm test · exit 1 · AssertionError: expected 3'),
+      frame.lines().slice(0, 12).join('|'))
+    frame.rerender(renderList([...rows, userRow(4, 'next'), textRow(5, 'working on it')]))
+    check('R4b 下一条用户消息后失败组折叠、错误行保留',
+      await settled(() => !frame.screen().includes('Bash(npm test)') && frame.screen().includes('✗ 1 failed') && frame.screen().includes('└ Bash npm test · exit 1')),
+      frame.lines().slice(0, 12).join('|'))
   })
 }
 
